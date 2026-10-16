@@ -22,6 +22,7 @@ the size of the backup, only with the size of the result.
 - [Architecture](Developer-Architecture)
 - [Bareos semantics and sources](Developer-Bareos-Semantics)
 - [Development environment, build and tests](Developer-Development)
+- [Benchmarks: test catalog, environment, results](Benchmarks)
 
 ## Versions
 

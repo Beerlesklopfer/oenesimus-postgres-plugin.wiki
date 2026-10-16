@@ -10,3 +10,4 @@
 - [Architecture](Developer-Architecture)
 - [Bareos semantics](Developer-Bareos-Semantics)
 - [Development](Developer-Development)
+- [Benchmarks](Benchmarks)

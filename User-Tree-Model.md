@@ -5,14 +5,22 @@ memory on both sides. `ovfs` is therefore meant to be used lazily:
 1. Load the top levels with `tree` and a small `depth`.
 2. Load every further directory with `ls` when the user expands it.
 
-```
- view expands /home/anna/      model                      catalog (ovfs)
- ───────────────────────────►  canFetchMore(index)?
-                               └ node has "entries" and
-                                 no "children" yet
-                               fetchMore(index) ─────────► SELECT * FROM ovfs.ls(chain, '/home/anna/')
-                               ◄───────────────────────── rows: name, kind, path, entries, …
-                               beginInsertRows / endInsertRows
+```mermaid
+sequenceDiagram
+    actor User
+    participant View
+    participant Model
+    participant Catalog as Catalog (ovfs)
+    Model->>Catalog: SELECT ovfs.tree(chain, '/', 2)
+    Catalog-->>Model: JSON: two levels, directories at the limit with "entries"
+    User->>View: expands /home/anna/
+    View->>Model: canFetchMore(index)
+    Note over Model: node has "entries" > 0 and no "children" yet
+    Model-->>View: true
+    View->>Model: fetchMore(index)
+    Model->>Catalog: SELECT * FROM ovfs.ls(chain, '/home/anna/')
+    Catalog-->>Model: rows: name, kind, path, entries, jobid, fileindex, ...
+    Model->>View: beginInsertRows / endInsertRows
 ```
 
 ## 1. Fix the job chain
@@ -68,21 +76,19 @@ for that subtree).
 
 ## Sizes and timings
 
-Measured on the development container (desktop CPU) with a catalog of
-1.25 million rows: a Full with 1,050,502 entries and an Incremental with
-267,619 entries, 20,000 of them deletions, in 50,502 directories. The peak
-memory is the backend's resident memory, including about 133 MB of shared
-buffers.
+From [Benchmarks](Benchmarks) (catalog "pc-1m": 1,320,502 `File` rows,
+1,230,502 live entries in 50,502 directories; AMD Ryzen 9 9950X, database on
+a SATA HDD but entirely in the page cache; warm runs, median of 5):
 
-| Call | Result | Time | Peak memory |
+| Call | Result | Time | Private memory |
 |---|---|---|---|
-| `tree(chain, '/', 1)` | 308 bytes | 1.6 s | 160 MB |
-| `tree(chain, '/', 2)` | 83 KB | 1.6 s | 160 MB |
-| `tree(chain, '/', 3)` | 8.6 MB | 1.6 s | 177 MB |
-| `tree(chain, '/data/d7/', 1)` | 17 KB | 4 ms | – |
-| `ls(chain, '/data/d7/s3/')` | 24 rows | 1 ms | – |
-| `ls(chain, '/')` | 1 row | 1.8 s | 160 MB |
-| `tree(chain, '/', 1000, 2000000)` (everything) | 176 MB | 1.9 s | 513 MB |
+| `tree(chain, '/', 1)` | 308 bytes | 1.58 s | 11 MB |
+| `tree(chain, '/', 2)` | 83 KB | 1.57 s | 11 MB |
+| `tree(chain, '/', 3)` | 8.6 MB | 1.59 s | 20 MB |
+| `tree(chain, '/data/d7/', 1)` | 17 KB | 8 ms | 3 MB |
+| `ls(chain, '/data/d7/s3/')` | 23 rows | 2 ms | 4 MB |
+| `ls(chain, '/')` | 1 row | 1.61 s | 11 MB |
+| `tree(chain, '/', 1000, 2000000)` (everything) | 176 MB | 1.90 s | 491 MB |
 
 The time for directories near the root is spent counting `entries` over the
 whole subtree; deeper directories are answered in milliseconds. A full tree

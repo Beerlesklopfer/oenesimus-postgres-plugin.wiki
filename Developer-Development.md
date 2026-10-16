@@ -56,31 +56,25 @@ transaction control; the file itself stays unchanged.
 
 ## Comparison with Bareos
 
-The resolution was checked against Bareos' own restore query on a catalog of
-1.25 million rows (Full of 1,050,502 entries, Incremental of 267,619 entries
-with 20,000 deletions):
-
-```sql
-SELECT p.path, t.name, t.jobid, t.fileindex FROM (
-  SELECT DISTINCT ON (f.name, f.pathid, f.deltaseq) f.jobid, f.fileindex, f.pathid, f.name
-  FROM file f JOIN job USING (jobid) WHERE f.jobid IN (1, 2)
-  ORDER BY f.name, f.pathid, f.deltaseq, jobtdate DESC) t
-JOIN path p USING (pathid) WHERE t.fileindex > 0;
-```
-
-compared with the flattened `ovfs.tree(ARRAY[1,2], '/', 1000, 2000000)` and with `ovfs.ls` over
-all 50,501 directories: 1,230,502 entries on both sides, no difference.
-
-## Measuring memory
-
-Peak memory of a call is the backend's `VmHWM`. Start the query in one
-session and watch the backend from another:
+`ovfs/bench/parity.sql` compares `ovfs` with Bareos' own restore query on the
+benchmark catalog "pc-1m" (see [Benchmarks](Benchmarks)):
 
 ```sh
-psql -d <catalog> -c "SELECT count(*) FROM ovfs.ls(ARRAY[1,2], '/')" &
-pid=$(psql -d <catalog> -Atc "SELECT pid FROM pg_stat_activity WHERE query LIKE '%ovfs.%' AND pid <> pg_backend_pid()")
-while kill -0 "$pid" 2>/dev/null; do grep VmHWM /proc/$pid/status; sleep 0.1; done
+ovfs/bench/run.sh --setup
+podman exec -i -u postgres postgres-dev psql -X -d ovfs_bench < ovfs/bench/parity.sql
 ```
 
-About 133 MB of it are shared buffers (`shared_buffers = 128MB`), which a
-plain scan of the same rows also shows.
+Result: 1,230,502 entries from the Bareos query and from the flattened
+`ovfs.tree`, and 1,230,501 rows from `ovfs.ls` over all directories (all but
+the root), with no differences.
+
+## Benchmarks
+
+`ovfs/bench/run.sh` records the test environment (CPU, RAM, disk model, bus
+and type, file system, container, PostgreSQL settings, extension build) and
+measures every scenario; see [Benchmarks](Benchmarks).
+
+`cargo pgrx test` installs a **debug build** of the extension into the same
+PostgreSQL installation (65 MB instead of 0.9 MB, about 3× slower). Run
+`cargo pgrx install --release` again before measuring; `run.sh` prints the
+size and build time of the loaded `ovfs.so`.

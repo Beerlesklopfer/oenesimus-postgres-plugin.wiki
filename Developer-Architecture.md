@@ -1,17 +1,20 @@
 ## Crates
 
+```mermaid
+flowchart LR
+    WS["ovfs/<br/>Cargo workspace"] --> Core["ovfs-core/<br/>catalog logic, no PostgreSQL dependency"]
+    WS --> Ext["ovfs/<br/>pgrx extension"]
+    WS --> Tests["tests/fixtures/<br/>bareos-25.1.2-pre-postgresql.sql"]
+    WS --> Bench["bench/<br/>generate.sql, run.sh"]
+    Core --> Lstat["src/lstat.rs<br/>File.LStat decoder"]
+    Core --> Tree["src/tree.rs<br/>resolution, TreeWriter, DirLister"]
+    Ext --> Control["ovfs.control"]
+    Ext --> Lib["src/lib.rs<br/>SQL functions, queries, cursor streaming"]
+    Ext -. depends on .-> Core
 ```
-ovfs/                       Cargo workspace
-├── ovfs-core/              catalog logic, no PostgreSQL dependency (plain cargo test)
-│   └── src/
-│       ├── lstat.rs        decoder for File.LStat (Bareos base64 digits)
-│       └── tree.rs         resolution of job chains, TreeWriter, DirLister
-├── ovfs/                   pgrx extension
-│   ├── ovfs.control
-│   └── src/lib.rs          SQL functions, catalog queries, cursor streaming
-└── tests/fixtures/
-    └── bareos-25.1.2-pre-postgresql.sql   original Bareos DDL for the pg tests
-```
+
+- `tests/fixtures/bareos-25.1.2-pre-postgresql.sql` is the original Bareos DDL for the pg tests.
+- `bench/` holds the benchmark catalog and script, see [Benchmarks](Benchmarks).
 
 `ovfs-core` holds everything that can be tested without a database: decoding,
 version resolution, JSON writing and listing. `ovfs` holds the SQL, the
@@ -19,23 +22,16 @@ cursor loop and the type mapping.
 
 ## Data flow
 
-```
-catalog ──SQL, sorted by path, name──► cursor (10,000 rows per fetch)
-                                         │  SPI_freetuptable after each batch
-                                         ▼
-                                       Entry (one row)
-                                         │
-                                         ▼
-                                       Grouper ── all rows of one (path, name) ──► Versions::resolve
-                                                                                     │
-                                         ┌───────────────────────────────────────────┘
-                                         ▼
-                              TreeWriter (tree)          DirLister (ls)
-                              stack of open dirs,        children of dir,
-                              JSON text buffer           counters for subdirs
-                                         │                    │
-                                         ▼                    ▼
-                                    json (JsonText)      SETOF rows
+```mermaid
+flowchart TD
+    SQL["catalog: File + BaseFiles rows of the chain<br/>ORDER BY path, name"] --> Cursor["SPI cursor<br/>10,000 rows per fetch<br/>SPI_freetuptable after each batch"]
+    Cursor --> Entry["Entry (one row)"]
+    Entry --> Grouper["Grouper<br/>all rows of one (path, name)"]
+    Grouper --> Resolve["Versions::resolve<br/>newest job, deletions, deltas, hard links"]
+    Resolve --> Writer["TreeWriter (tree)<br/>stack of open directories<br/>JSON text buffer"]
+    Resolve --> Lister["DirLister (ls)<br/>children of dir<br/>counters for subdirectories"]
+    Writer --> Json["json (JsonText)"]
+    Lister --> Rows["SETOF rows"]
 ```
 
 ### Sorted input
@@ -112,13 +108,17 @@ code:
 - A `serde_json::Value` tree of a million nodes needs several times the size
   of its text. Write JSON text directly.
 
-Measured peaks for 1.25 million catalog rows (backend `VmHWM`, including about
-133 MB of shared buffers):
+Peak private memory (`RssAnon`) on the catalog "pc-1m" of
+[Benchmarks](Benchmarks) (1,320,502 `File` rows):
 
-| Version | `ls(chain, '/')` | `tree(chain, '/', unlimited)` |
+| Version | `ls(chain, '/')` | `tree(chain, '/', 1000, 2000000)` |
 |---|---|---|
-| rows in a `Vec`, tree in `BTreeMap`, `serde_json::Value` | 1.0 GB | 2.5 GB |
-| sorted stream, `TreeWriter` / `DirLister` | 160 MB | 500 MB (text twice) |
+| rows in a `Vec`, tree in `BTreeMap`, `serde_json::Value` (superseded) | about 1 GB RSS | about 2.5 GB RSS |
+| sorted stream, `TreeWriter` / `DirLister` | 11 MB | 491 MB (text twice) |
+
+The figures of the superseded version are backend RSS measured during
+development on an earlier, similar catalog (1.25 million rows); they were not
+repeated with `run.sh`.
 
 ## Order of children
 

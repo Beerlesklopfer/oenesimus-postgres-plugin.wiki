@@ -177,5 +177,5 @@ This follows `.bvfs_versions` of Bareos.
   UTF-8 is listed (with `path_b64`) but cannot be passed to `ls` or `tree`.
 - `entries` and the decision whether a directory is shown need everything
   below it. Expanding a top-level directory of a large backup therefore reads
-  the whole subtree (about 1.6 s for 1.25 million catalog rows on a desktop
-  CPU, slower on an SBC), even though it needs little memory.
+  the whole subtree (about 1.6 s for 1.32 million catalog rows on a desktop
+  CPU, see [Benchmarks](Benchmarks); slower on an SBC), even though it needs little memory.
